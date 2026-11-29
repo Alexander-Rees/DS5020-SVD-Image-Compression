@@ -30,6 +30,7 @@ def main():
     output = Path("outputs")
     output.mkdir(exist_ok=True)
     A, original_dtype = my_load_image(args.image)
+    source_file_bytes = args.image.stat().st_size
     m, n = A.shape
     k = min(50, m, n)
     total_energy = np.sum(A**2)
@@ -80,6 +81,9 @@ def main():
         print(f"  Raw factor bytes={Uk.nbytes + sk.nbytes + Vk.nbytes}; "
               f"compressed NPZ bytes={factors.tell()}")
         residual = np.sum((A - reconstructed)**2)
+        rmse = np.sqrt(residual / A.size)
+        size_difference = factors.tell() - source_file_bytes
+        print(f"  Pixel RMSE={rmse:.6f}; NPZ minus source file={size_difference:+d} bytes")
         tail = np.sum(s_ref[rank:]**2)
         print(f"  Squared residual={residual:.12g}, library tail={tail:.12g}")
         report(f"Rank {rank} squared error vs tail", residual, tail)
