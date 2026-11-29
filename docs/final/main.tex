@@ -1,0 +1,204 @@
+% DS5020 final report, Team 6
+% Self-contained: compile from this folder with figures/ alongside main.tex.
+%   tectonic main.tex        (or pdflatex main.tex twice; Overleaf: pdfLaTeX)
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{float}
+\usepackage[colorlinks=true]{hyperref}
+
+\definecolor{ink}{HTML}{19384B}
+\definecolor{accent}{HTML}{136D73}
+\definecolor{todo}{HTML}{FFF3CD}
+\hypersetup{urlcolor=accent,linkcolor=accent,citecolor=accent,
+  pdftitle={Image Compression and Reconstruction Using Singular Value Decomposition},
+  pdfauthor={Jiaxiao Chen and Alexander Rees}}
+\graphicspath{{figures/}}
+\titleformat{\section}{\color{ink}\Large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\color{accent}\large\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{12pt}{5pt}
+\titlespacing*{\subsection}{0pt}{9pt}{3pt}
+\captionsetup{font=small,labelfont={bf,color=ink},margin=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.15}
+\setlist{itemsep=1pt,topsep=2pt}
+\numberwithin{equation}{section}
+
+\newtheorem*{proposition}{Proposition}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\rank}{\operatorname{rank}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\eps}{\varepsilon_{\mathrm{mach}}}
+\newcommand{\fn}[1]{\texttt{#1}}
+\newcommand{\fillin}{\cellcolor{todo}\textit{member to complete}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+{\sffamily\bfseries\small\color{accent} NORTHEASTERN UNIVERSITY \quad / \quad DS 5020 \quad / \quad TEAM 6}\par\medskip
+{\huge\bfseries\color{ink} Image compression and reconstruction using singular value decomposition}\par\medskip
+{\large Alexander Rees and Jiaxiao Chen}\par
+Dr. Fatema Nafa \hfill Fall 2026 \quad $\cdot$ \quad December 2, 2026
+\medskip\hrule\medskip
+\textbf{Abstract.} How much of a photograph survives when we keep only its strongest matrix patterns? We built a truncated singular value decomposition (SVD) using power iteration and verified it on an exact example and a noisy signal with known rank. For a $512\times512$ photograph, three components retain $95.10\%$ of squared intensity energy. The photographer's silhouette survives, but the tripod is hard to distinguish. At rank 20 the tripod is recognizable and pixel root-mean-square error falls from 0.1290 to 0.0590 on a unit brightness scale. The compressed factor archive, however, already exceeds the lossless source PNG. A rank decision depends on the target detail and the format used to store the result.
+\section{Problem, data and research questions}
+An engineer transmitting grayscale previews has two budgets: how many bytes can be sent and how much detail a viewer needs. A photograph is a matrix of intensities. Repeating patterns across rows and columns can be represented by a few weighted outer products, so the number of products becomes a controllable storage parameter.
+\begin{enumerate}[label=\textbf{RQ\arabic*.},leftmargin=3.2em]
+\item Can our solver reproduce an exact decomposition and match a direct SVD on noisy and real matrices?
+\item What is the smallest rank that retains 95\% of the photograph's squared intensity energy? What detail survives at that rank?
+\item How do pixel error and storage change at ranks 3, 5, 20 and 50 when scalar counts, raw bytes and compressed files are compared?
+\end{enumerate}
+\textbf{Photograph.} The team's repository contains the scikit-image \emph{camera} photograph by Lav Varshney (CC0)~\cite{skimage}. Each of its 262,144 pixels is one unsigned 8-bit intensity. Observed range is 0--255, mean 129.06, with no missing entries. We divide by 255 and retain the mean brightness. Only the displayed reconstructions are clipped to $[0,1]$. All errors use the unrounded floating-point matrix.
+\par\textbf{Controlled comparison.} A second input has a known clean signal $B=LR$. Independent standard-normal entries fill $L\in\R^{120\times5}$, $R\in\R^{5\times80}$ and then $Z\in\R^{120\times80}$ using seed 0. We observe $A=B+0.01Z$. The clean spectrum measures the effect of noise. A direct SVD of the noisy matrix measures numerical error. Neither experiment fits a predictive model, so each comparison uses the same matrix as its reference.
+\par\textbf{Background.} Eckart and Young established that truncation gives the best rank-constrained approximation under squared error~\cite{eckart1936}. We use that result to predict the loss from every discarded component. The Gram approach makes the course's eigenvector construction explicit, although its numerical limitations are well documented~\cite{trefethen1997}.
+\newpage
+\section{Mathematical method and implementation}
+Write $A=\sum_{i=1}^{r}\sigma_i u_i v_i^\top$ with $r=\rank(A)$ and singular values in descending order. Each term combines one vertical brightness profile $u_i$ with one horizontal profile $v_i$. Keeping $k$ terms gives $A_k$. The error criterion gives every pixel equal weight. Appendix~\ref{sec:deriv} derives the identities used by the algorithm.
+\begin{align}
+ A_k&=\arg\min_{\rank(X)\le k}\|A-X\|_F^2, &
+ \|A-A_k\|_F^2&=\sum_{i>k}\sigma_i^2,\label{eq:loss}\\
+ E(k)&=\frac{\sum_{i\le k}\sigma_i^2}{\sum_{a,b} A_{ab}^2}, &
+ k_{95}&=\min\{k:E(k)\ge0.95\}.\label{eq:ek}
+\end{align}
+The minimizer in (\ref{eq:loss}) can be nonunique at a repeated cutoff value. The energy denominator in (\ref{eq:ek}) comes directly from the input, so the leading components suffice to find the first threshold crossing.
+\subsection{Projected power iteration with deflation}
+\textbf{Input.} A finite real matrix $A\in\R^{m\times n}$ and a requested rank $k$. Set $G=A^\top A$. Start with an empty matrix $V$ of accepted right vectors.\par
+\textbf{Repeat for each component.}
+\begin{enumerate}[leftmargin=1.7em]
+\item Draw a seeded random vector $v$, remove $VV^\top v$ and normalize it.
+\item Set $w=Gv-V(V^\top Gv)$ and normalize $w$. Stop when $\|w-v\|_\infty\le 2\times10^{-14}$, otherwise set $v=w$ and continue. A zero update terminates the inner loop. The maximum is 20,000 steps.
+\item With the final unit vector $v_i$, evaluate $\lambda_i=\|Av_i\|_2^2$. Stop extracting components if $\lambda_i\le \epsilon\max(m,n)\lambda_1$, where $\epsilon$ is float64 machine precision.
+\item Append $v_i$ to $V$ and deflate $G\leftarrow G-\lambda_i v_iv_i^\top$. Sort the accepted eigenvalues in descending order. Set $\sigma_i=\sqrt{\lambda_i}$ and $u_i=Av_i/\sigma_i$.
+\end{enumerate}
+\textbf{Output.} The factors $U_k,\sigma_{1:k},V_k$. Multiply each column of $U_k$ by its weight and multiply by $V_k^\top$. The solver uses NumPy array products. Direct \texttt{numpy.linalg.svd} appears in the checks~\cite{numpy}. The image run initially requests 50 components and expands the request if the energy target has not been reached.
+\subsection{Assumptions and checks}
+Symmetry and positive semidefiniteness follow from $x^\top A^\top Ax=\|Ax\|_2^2$. We checked finite entries, descending weights and orthogonality on both inputs. A nonzero starting projection on the leading available eigenspace and a spectral gap give power convergence. Its asymptotic factor is $(\sigma_{i+1}/\sigma_i)^2$. We compare both members of each singular-vector pair after aligning signs. Within a tied block, an orthogonal change of basis is valid if the left and right factors rotate together. The verification tests cover this ambiguity.
+\newpage
+\section{Verification and sensitivity}
+\textbf{RQ1.} For the exact $2\times2$ example, the solver's largest singular-value difference from the hand calculation was $4.44\times10^{-16}$ (Appendix~\ref{sec:hand}). On the noisy matrix the largest difference from NumPy was $4.26\times10^{-14}$. The same statistic over the photograph's first 50 values was $3.55\times10^{-14}$. These comparisons meet the $10^{-8}$ target. All three experiment scripts and seven regression tests passed on rerun.
+\begin{table}[H]\centering\small
+\caption{Singular values of the simulated rank-five signal, seed 0. The scratch solver uses the noisy observation. The middle row is the direct SVD of the clean signal.}\label{tab:sim}
+\begin{tabular}{lrrrrr}\toprule Component & 1 & 2 & 3 & 4 & 5\\\midrule
+Clean truth &109.14272&100.38529&94.89363&78.44169&71.87568\\
+Noisy estimate &109.15108&100.37506&94.88867&78.42307&71.88222\\\bottomrule\end{tabular}
+\end{table}
+The maximum shift from clean truth is 0.01862 (component 4 in Table~\ref{tab:sim}). For a well-separated simple singular value, its first-order shift conditional on the clean factors is $0.01u_i^\top Zv_i$. This term has mean zero and standard deviation 0.01, so the observed shift falls within three standard deviations. Appendix~\ref{sec:deriv} derives this per-component approximation. At rank five, measured squared residual and the reference tail both equal 0.87302222.
+\begin{figure}[H]\centering
+\includegraphics[width=.53\linewidth]{simulation_error.png}
+\caption{Root-mean-square relative spectral error against matrix width for ten seeds at each size. The height is 1.5 times the width. Each seed compares its estimated five singular values with its own clean values.}\label{fig:sweep}
+\end{figure}
+Across widths 20, 80 and 320, RMS relative error falls from $3.93\times10^{-4}$ through $9.45\times10^{-5}$ to $2.46\times10^{-5}$ (Figure~\ref{fig:sweep}). This trend applies to the fixed-rank, fixed-entry-noise generator. Three sizes do not establish an asymptotic rate.
+\par\textbf{Stress test.} Asking for $k=8$ forces the solver into the noise spectrum. Component 5 took four iterations because the next-to-current singular-value ratio was 0.002642. Component 8 took 1,752 iterations with ratio 0.992738. Squaring these ratios predicts why deflation isolates the final signal direction quickly but separates neighboring noise directions slowly.
+\newpage
+\section{Photograph results and storage}
+\textbf{RQ2.} Two components retain 92.0327\% of energy and three retain 95.0956\%. Equation~(\ref{eq:ek}) therefore selects $k=3$. Broad background brightness dominates this uncentered image. The rank-three reconstruction preserves the coarse outline while thin tripod legs and background structures blur together (Figure~\ref{fig:images}).
+\begin{figure}[H]\centering\includegraphics[width=\linewidth]{image_reconstructions.png}
+\caption{Original camera photograph and the team's reconstructions. Each panel uses the same 0--1 grayscale range. The final panel shows the first rank meeting the 95\% target.}\label{fig:images}\end{figure}
+\textbf{RQ3.} Each extra component costs 1,025 float64 values, or 8,200 raw bytes. From rank 3 to 20, RMSE falls by about 54\%. Rank 50 buys another reduction to 0.0370 while using 410,000 raw bytes, above the 262,144-byte source pixel array. Against the original PNG of 139,512 bytes, the rank-20 archive already takes about 13\% more storage.
+\begin{table}[H]\centering\small
+\caption{Error before display clipping and measured storage for the same photograph. RMSE uses unit-scale pixels. NPZ is a compressed archive of the float64 factors. Archive sizes are from the final rerun and may vary slightly by platform.}\label{tab:image}
+\begin{tabular}{rrrrrrr}\toprule
+$k$& Energy (\%)& Squared error & RMSE & Scalars & Raw bytes & NPZ bytes\\\midrule
+3 &95.0956&4,365.663&0.1290&3,075&24,600&23,947\\
+5 &97.0411&2,633.850&0.1002&5,125&41,000&39,722\\
+20&98.9757&911.782&0.0590&20,500&164,000&157,586\\
+50&99.5959&359.670&0.0370&51,250&410,000&393,356\\\bottomrule\end{tabular}
+\end{table}
+\begin{figure}[H]\centering\includegraphics[width=.36\linewidth]{image_energy.png}
+\caption{Retained energy versus rank on a logarithmic horizontal axis. The scratch curve covers the first 50 components. The direct SVD supplies the full reference curve.}\label{fig:energy}\end{figure}
+The measured residual matches the reference tail within $3.64\times10^{-12}$ at every tested rank.
+\newpage
+\section{Conclusions and limitations}
+For this photograph, three components meet a 95\% energy budget for 24,600 raw factor bytes. Five components give a coarse thumbnail in a 39,722-byte archive. If a viewer needs to distinguish the camera and tripod, rank 20 is more informative, but its 157,586-byte archive exceeds the original lossless PNG. Under a strict size limit equal to that PNG, rank five is the most detailed of the \emph{tested} feasible ranks. The untested intermediate ranks may offer a better compromise.
+\par\textbf{Why energy can mislead.} A constant-brightness field has rank one. Because we retain mean brightness, a few components can collect substantial energy while thin edges account for little squared intensity. The 95\% threshold measures global error; it is neither a probability of correct pixels nor a perceptual score. Appendix~\ref{sec:deriv} gives a pixel-level expectation with an explicit sampling interpretation.
+\par\textbf{Numerical and empirical limits.} Forming $A^\top A$ squares the condition number on the positive singular subspace and costs $O(mn^2)$ work and $O(n^2)$ Gram storage. Individual dense power steps cost $O(n^2)$, with more needed near a tie. The numerical cutoff protects division by small weights. It does not estimate a noise level. One grayscale image cannot establish a typical rank for photographs or a universal storage advantage.
+\par\textbf{Next experiment.} Compare low-texture and highly textured images at the same byte budget, vary ranks between 5 and 20, and record SSIM alongside RMSE with a preselected region containing fine edges. Quantize factors to lower precision, then measure archive bytes and pixel error again. Compare the resulting reconstructions to a conventional codec at matched file size. This would test whether saving precision can buy enough extra components to preserve edges.
+\subsection{Contributions and reproducibility}
+Alexander Rees led Iteration 2 and contributed the image data, simulation code and Iteration 3 solver implementation. Jiaxiao Chen led Iterations 1 and 3 and contributed the derivations, report, verification record and project plan. The team previously recorded equal overall contributions. The final synthesis and presentation materials were prepared with AI assistance using the team's source and reproduced outputs.
+\par\textbf{Run from the repository root.} Install \texttt{requirements.txt} in a Python environment. The repository includes the input PNG. The three scripts print the comparisons and regenerate the figures. In Table~\ref{tab:image}, RMSE is $\sqrt{\text{printed squared error}/262144}$.
+\begin{verbatim}
+python -m pip install -r requirements.txt
+python src/small_example.py
+python src/check_simulation.py
+python src/run_real.py
+python -m unittest discover -s tests -v
+\end{verbatim}
+\href{https://github.com/Alexander-Rees/DS5020-SVD-Image-Compression}{Team repository and reproduction instructions}. Core solver and scripts originate in commit \texttt{3a7dc93}. NumPy, Matplotlib and Pillow are the project dependencies.
+\newpage\appendix
+\section{Definitions and derivations}\label{sec:deriv}
+Let $A\in\R^{m\times n}$, $r=\rank(A)$, $G=A^\top A$, and $\sigma_1\ge\cdots\ge\sigma_r>0$. Write $\langle X,Y\rangle_F=\tr(X^\top Y)$ and $\|X\|_F^2=\sum_{ij}X_{ij}^2$. Unit vectors $u_i\in\R^m$ and $v_i\in\R^n$ are left and right singular directions. The diagonal matrix $\Sigma$ holds the positive weights.
+\subsection{Constructing singular vectors from the Gram matrix}
+For every $x$, $x^\top Gx=(Ax)^\top(Ax)\ge0$. By symmetry and the spectral theorem, $G$ has an orthonormal eigenbasis $v_i$ with $\lambda_i\ge0$. Define $\sigma_i=\sqrt{\lambda_i}$ and $u_i=Av_i/\sigma_i$ for positive eigenvalues. Then
+\[
+ u_i^\top u_j=\frac{v_i^\top Gv_j}{\sigma_i\sigma_j}
+ =\frac{\lambda_j\,v_i^\top v_j}{\sigma_i\sigma_j}=\delta_{ij}.
+\]
+A zero eigenvalue implies $\|Av_i\|^2=0$. Expand the identity in the complete eigenbasis to obtain $A=A\sum_i v_iv_i^\top=\sum_{i=1}^r\sigma_i u_iv_i^\top$.
+\subsection{Truncation error and optimality}
+The rank-one patterns $M_i=u_iv_i^\top$ satisfy $\langle M_i,M_j\rangle_F=(u_i^\top u_j)(v_j^\top v_i)=\delta_{ij}$. By the Pythagorean identity, $\|A-A_k\|_F^2=\|\sum_{i>k}\sigma_i M_i\|_F^2=\sum_{i>k}\sigma_i^2$. For optimality, let $P$ project onto the column space of any matrix $X$ of rank at most $k$. Orthogonality gives
+\[
+ \|A-X\|_F^2=\|(I-P)A\|_F^2+\|PA-X\|_F^2
+ \ge\|A\|_F^2-\sum_i\sigma_i^2\|Pu_i\|^2.
+\]
+Each weight $\|Pu_i\|^2$ lies in $[0,1]$ and their sum is at most $\tr(P)\le k$ by orthonormality. The weighted sum is thus at most the sum of the largest $k$ squared singular values. Choosing $X=A_k$ attains the resulting lower bound.
+\subsection{Storage, energy and pixel error}
+Counting $mk$ left entries, $nk$ right entries and $k$ weights yields $k(m+n+1)$ scalars. With $b_f$ bytes per factor scalar and $b_p$ per source pixel, raw storage falls exactly when $k<b_p mn/[b_f(m+n+1)]$. Here $b_f=8$ and $b_p=1$, hence the largest saving rank is 31. Dividing the tail identity by $\|A\|_F^2$ gives $1-E(k)$ and the threshold in (\ref{eq:ek}). If $(I,J)$ is a uniformly selected pixel, then by the definition of expectation
+\[
+ \mathbb E[(A_{IJ}-(A_k)_{IJ})^2]=\frac{1}{mn}\sum_{ij}(A_{ij}-(A_k)_{ij})^2.
+\]
+At $k=3$ this expectation is $4365.663/262144\approx0.01665$ on the normalized scale.
+\subsection{First-order uncertainty in a noisy singular value}
+At a simple positive singular value, differentiating $Av_i=\sigma_i u_i$ and multiplying by $u_i^\top$ gives $d\sigma_i=u_i^\top(dA)v_i$, since $u_i^\top du_i=v_i^\top dv_i=0$ by unit normalization. Conditional on the clean factors, $u_i^\top Zv_i$ is a sum of independent standard normals with squared coefficients summing to $(\sum_a u_{ia}^2)(\sum_b v_{ib}^2)=1$. The linear noise shift is $N(0,0.01^2)$, giving approximately 99.73\% probability within $\pm0.03$ for one well-separated component to first order. Higher-order terms and joint coverage of five values are outside this calculation.
+\newpage
+\section{Exact two-by-two worked example}\label{sec:hand}
+For the assigned $A=\begin{psmallmatrix}3&0\\4&5\end{psmallmatrix}$, direct multiplication gives $G=\begin{psmallmatrix}25&20\\20&25\end{psmallmatrix}$.
+\textbf{Characteristic polynomial and eigenvalues.}
+\begin{equation}\label{eq:charpoly}
+\det(\lambda I-G)=(\lambda-25)^2-400=\lambda^2-50\lambda+225=(\lambda-45)(\lambda-5),
+\end{equation}
+so $\lambda_1=45$ and $\lambda_2=5$, with $\lambda_1+\lambda_2=50=\tr G$ and $\lambda_1\lambda_2=225=\det G$.
+
+\textbf{Eigenvectors.} $G-45I=\begin{psmallmatrix}-20&20\\20&-20\end{psmallmatrix}$ has null vector $(1,1)^\top$ and $G-5I=\begin{psmallmatrix}20&20\\20&20\end{psmallmatrix}$ has null vector $(1,-1)^\top$. Normalizing,
+\begin{equation}\label{eq:smallV}
+V=\frac{1}{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix},\qquad
+\Sigma=\begin{pmatrix}\sqrt{45}&0\\0&\sqrt5\end{pmatrix}=\begin{pmatrix}3\sqrt5&0\\0&\sqrt5\end{pmatrix}.
+\end{equation}
+\textbf{Left singular vectors.} Multiplying and dividing each column by its singular value,
+\begin{equation}\label{eq:smallU}
+AV=\frac{1}{\sqrt2}\begin{pmatrix}3&3\\9&-1\end{pmatrix},\qquad
+U=AV\Sigma^{-1}=\begin{pmatrix}\tfrac{3}{\sqrt2\cdot3\sqrt5}&\tfrac{3}{\sqrt2\sqrt5}\\[2pt]\tfrac{9}{\sqrt2\cdot3\sqrt5}&\tfrac{-1}{\sqrt2\sqrt5}\end{pmatrix}
+=\frac{1}{\sqrt{10}}\begin{pmatrix}1&3\\3&-1\end{pmatrix}.
+\end{equation}
+One checks $U^\top U=\tfrac1{10}\begin{psmallmatrix}10&0\\0&10\end{psmallmatrix}=I_2$ and $U\Sigma V^\top=AVV^\top=A$.
+
+\textbf{Rank-one truncation and its error.} Since $v_1v_1^\top$ has every entry equal to $\tfrac12$,
+\begin{equation}\label{eq:smallA1}
+A_1=\sigma_1u_1v_1^\top=Av_1v_1^\top=\begin{pmatrix}3/2&3/2\\9/2&9/2\end{pmatrix},\qquad
+A-A_1=\begin{pmatrix}3/2&-3/2\\-1/2&1/2\end{pmatrix}=\sigma_2u_2v_2^\top,
+\end{equation}
+\begin{equation}\label{eq:smallerr}
+\|A-A_1\|_F^2=\tfrac94+\tfrac94+\tfrac14+\tfrac14=5=\sigma_2^2,\qquad
+\|A\|_F^2=9+0+16+25=50=\sigma_1^2+\sigma_2^2.
+\end{equation}
+The script computes the exact rank-one matrix and its squared residual with Python \fn{Fraction} objects. The input energy $50$ follows directly from the four integer entries.
+
+\textbf{Code check.} The solver returns singular values 6.70820393 and 2.23606798 and reproduces $A$ with a maximum entrywise discrepancy of $1.33\times10^{-15}$. The rank-one factor count is five scalars for this four-entry matrix; compression requires a sufficiently large image.
+\begin{thebibliography}{9}\small
+\bibitem{eckart1936} C. Eckart and G. Young. The approximation of one matrix by another of lower rank. \emph{Psychometrika}, 1, 211--218, 1936.
+\bibitem{trefethen1997} L. N. Trefethen and D. Bau III. \emph{Numerical Linear Algebra}. SIAM, 1997.
+\bibitem{skimage} scikit-image. \href{https://scikit-image.org/docs/0.25.x/api/skimage.data.html\#skimage.data.camera}{\emph{camera} dataset}, version 0.25. Photograph by Lav Varshney, CC0.
+\bibitem{numpy} NumPy. \href{https://numpy.org/doc/stable/reference/generated/numpy.linalg.svd.html}{Singular value decomposition reference}.
+\end{thebibliography}
+\end{document}
