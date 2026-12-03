@@ -201,4 +201,58 @@ The script computes the exact rank-one matrix and its squared residual with Pyth
 \bibitem{skimage} scikit-image. \href{https://scikit-image.org/docs/0.25.x/api/skimage.data.html\#skimage.data.camera}{\emph{camera} dataset}, version 0.25. Photograph by Lav Varshney, CC0.
 \bibitem{numpy} NumPy. \href{https://numpy.org/doc/stable/reference/generated/numpy.linalg.svd.html}{Singular value decomposition reference}.
 \end{thebibliography}
+\clearpage
+\section{Team 6 final report questions}
+{\small Questions from \emph{DS5020 Final Report Questions 01}, p.~6. The additional tests use NumPy's direct SVD. Run \texttt{python docs/final/questions.py} from the repository root.}
+\subsection*{Q1 \quad Optimality and numerical verification}
+\emph{Using the Eckart--Young theorem, explain why the rank-k truncated SVD is the best rank-k approximation, and verify on your images that the Frobenius error equals the square root of the sum of the discarded $\sigma_i^2$.}
+
+Let $B$ have rank at most $k$ and let $P$ project orthogonally onto its column space. The energy captured by $P$ is $\sum_i\sigma_i^2\|Pu_i\|^2$. Each weight lies in $[0,1]$ and their sum is at most $k$. Thus the first $k$ singular directions capture the most energy. Since $PB=B$,
+\[
+\|A-B\|_F^2=\|(I-P)A\|_F^2+\|PA-B\|_F^2\ge\sum_{i>k}\sigma_i^2.
+\]
+Taking $P$ onto the leading left singular vectors and $B=PA=A_k$ attains the bound. This is the Frobenius form of the Eckart--Young theorem \cite{eckart1936}.
+
+The table compares the pixel residual with the norm of the discarded singular values for the camera. Across these ranks and the additional matrices in Q3--Q4, the largest absolute difference in the two norms was $2.85\times10^{-14}$ or less. Section 4 separately verifies our iterative solver against the direct SVD.
+\subsection*{Q2 \quad Storage and acceptable detail}
+\emph{Derive the storage cost of a rank-k approximation, $k(m+n+1)$, and report compression ratio versus PSNR (or SSIM) for several k. At what k does the visual quality become acceptable?}
+
+Storing $U_k$, the diagonal of $\Sigma_k$ and $V_k$ takes $mk+k+nk=k(m+n+1)$ values. For equal precision the compression ratio is $mn/[k(m+n+1)]$. The actual file ratio below divides 139,512 source PNG bytes by the NPZ bytes in Table~\ref{tab:image}. A ratio below one means the archive grew. For pixels scaled to $[0,1]$, peak signal-to-noise ratio before clipping is $20\log_{10}(1/\mathrm{RMSE})$ dB.
+\begin{center}\small
+\begin{tabular}{rrrrrr}\toprule
+$k$ & $\|A-A_k\|_F$ & $\sqrt{\sum_{i>k}\sigma_i^2}$ & Scalar ratio & PNG/NPZ & PSNR (dB)\\\midrule
+3 &66.07316&66.07316&85.25&5.83&17.78\\
+5 &51.32105&51.32105&51.15&3.51&19.98\\
+20&30.19572&30.19572&12.79&0.89&24.59\\
+50&18.96498&18.96498&5.12&0.35&28.63\\\bottomrule
+\end{tabular}\end{center}
+For recognizing the camera and tripod in Figure~\ref{fig:images}, \textbf{20 is the first acceptable tested rank}. Rank 5 suffices for a silhouette thumbnail. These are visual judgments for this image. Ranks 6--19 were not judged.
+\clearpage
+\subsection*{Q3 \quad Separate or shared color patterns?}
+\emph{How did you handle color images: SVD on each RGB channel separately, on a stacked matrix, or in a different color space (e.g., YCbCr)? Compare the results.}
+
+The main experiment used grayscale. For a color test we took the central $512\times512$ crop of Matplotlib's \texttt{grace\_hopper.jpg} and scaled RGB to $[0,1]$. We compared three independent decompositions with one vertical stack $[R^\top\,G^\top\,B^\top]^\top$. Their scalar costs are $3075k$ and $2049r$. Choosing $r=1.5k$ matches the raw float64 budgets within 0.05\%. PSNR pools squared errors over all RGB entries before clipping.
+\begin{center}\small
+\begin{tabular}{rrrr}\toprule
+Rank per channel $k$ & Stacked rank $r$ & Separate (dB) & Stacked (dB)\\\midrule
+10&15&19.28&20.31\\20&30&22.21&23.47\\40&60&25.82&27.51\\\bottomrule
+\end{tabular}\end{center}
+Stacking shares the right singular vectors across channels. On this portrait that budget buys more horizontal patterns and improves PSNR by 1.03--1.68 dB. We did not test YCbCr or measure encoded color file sizes.
+\subsection*{Q4 \quad Spatial structure and singular value decay}
+\emph{How does the singular value decay differ between image types (e.g., natural photos, text, high-texture images), and what does that tell you about how compressible each one is?}
+
+We compared uncentered matrices of equal size. Shuffling all camera pixels (seed 5020) preserves their histogram and total energy while destroying spatial coherence.
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+Input & Rank for 95\% & Rank for 99\% & PSNR at $k=20$ (dB)\\\midrule
+Camera &3&21&24.59\\Portrait (mean of RGB)&13&51&22.38\\Shuffled camera &197&326&11.42\\\bottomrule
+\end{tabular}\end{center}
+The camera's energy concentrates fastest. Shuffling spreads energy over many more components, so the same factor budget gives much larger error. This synthetic texture isolates spatial arrangement. Repeated stripes can be rank one despite sharp edges, so texture alone cannot predict rank. Text legibility remains untested.
+\subsection*{Q5 \quad Proposed matched-size JPEG experiment}
+\emph{[future work] Global SVD loses to JPEG on most images. How would block-wise SVD, or adaptively choosing k per block, close that gap? Design an experiment comparing your method to JPEG at the same file size.}
+
+Compare global SVD, fixed-rank tiles and adaptive tiles on held-out grayscale photos, text and textures. Test $16^2$ and $32^2$ tiles. Store each tile mean, then allocate components by estimated squared-error reduction ($\sigma_i^2$) per added byte. Smooth tiles can spend fewer bytes, leaving more for edges. Quantize and entropy-code the factors. Count all headers, means, scales and rank maps.
+
+Use JPEG qualities 25, 50 and 75 to set byte targets per image. Tune SVD rank budgets and precision to within 1\% of each target without exceeding it. Flag unmatched cases. Compare decoded 8-bit PSNR and SSIM, inspect seams and text, and report paired differences by image type. Tile overhead and lost cross-tile patterns could offset local gains.
+
 \end{document}
